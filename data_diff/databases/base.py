@@ -71,6 +71,7 @@ from data_diff.queries.ast_classes import (
 )
 from data_diff.abcs.database_types import (
     Array,
+    Binary,
     ColType_UUID,
     FractionalType,
     Struct,
@@ -763,7 +764,7 @@ class BaseDialect(abc.ABC):
                 )
             )
 
-        elif issubclass(cls, (JSON, Array, Struct, Text, Native_UUID)):
+        elif issubclass(cls, (JSON, Array, Struct, Text, Native_UUID, Binary)):
             return cls()
 
         raise TypeError(f"Parsing {info.data_type} returned an unknown type {cls!r}.")
@@ -863,6 +864,10 @@ class BaseDialect(abc.ABC):
         """Creates an SQL expression, that serialized a typed struct into a JSON string."""
         return self.to_string(value)
 
+    def normalize_binary(self, value: str, _coltype: ColType) -> str:
+        """Return a stable textual representation for binary values."""
+        return self.to_string(value)
+
     def normalize_value_by_type(self, value: str, coltype: ColType) -> str:
         """Creates an SQL expression, that converts 'value' to a normalized representation.
 
@@ -893,6 +898,8 @@ class BaseDialect(abc.ABC):
             return self.normalize_array(value, coltype)
         elif isinstance(coltype, Struct):
             return self.normalize_struct(value, coltype)
+        elif isinstance(coltype, Binary):
+            return self.normalize_binary(value, coltype)
         return self.to_string(value)
 
     def optimizer_hints(self, hints: str) -> str:
@@ -1239,7 +1246,18 @@ class ThreadedDatabase(Database):
     def set_conn(self):
         assert not hasattr(self.thread_local, "conn")
         try:
-            self.thread_local.conn = self.create_connection()
+            connection = self.create_connection()
+            try:
+                init_sql = self.dialect.set_timezone_to_utc()
+            except NotImplementedError:
+                init_sql = None
+            if init_sql:
+                cursor = connection.cursor()
+                try:
+                    cursor.execute(init_sql)
+                finally:
+                    cursor.close()
+            self.thread_local.conn = connection
         except Exception as e:
             self._init_error = e
 
@@ -1270,6 +1288,7 @@ class ThreadedDatabase(Database):
 
 CHECKSUM_HEXDIGITS = 12  # Must be 12 or lower, otherwise SUM() overflows
 MD5_HEXDIGITS = 32
+HASH_HEXDIGITS = 64  # SHA2-256, used by the SQL Server/Databricks pair
 
 _CHECKSUM_BITSIZE = CHECKSUM_HEXDIGITS << 2
 CHECKSUM_MASK = (2**_CHECKSUM_BITSIZE) - 1

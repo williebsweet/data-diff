@@ -38,8 +38,7 @@ extensions = [
     "sphinx.ext.autodoc",
     "sphinx.ext.napoleon",
     "sphinx.ext.coverage",
-    "recommonmark",
-    "sphinx_markdown_tables",
+    "myst_parser",
     "sphinx_copybutton",
     "enum_tools.autoenum",
     # 'sphinx_gallery.gen_gallery'

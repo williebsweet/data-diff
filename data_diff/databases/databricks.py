@@ -17,9 +17,10 @@ from data_diff.abcs.database_types import (
     ColType,
     UnknownColType,
     Boolean,
+    Binary,
 )
 from data_diff.databases.base import (
-    MD5_HEXDIGITS,
+    HASH_HEXDIGITS,
     CHECKSUM_HEXDIGITS,
     CHECKSUM_OFFSET,
     BaseDialect,
@@ -59,6 +60,7 @@ class Dialect(BaseDialect):
         "VARCHAR": Text,
         # Boolean
         "BOOLEAN": Boolean,
+        "BINARY": Binary,
     }
 
     def type_repr(self, t) -> str:
@@ -73,6 +75,9 @@ class Dialect(BaseDialect):
     def to_string(self, s: str) -> str:
         return f"cast({s} as string)"
 
+    def normalize_binary(self, value: str, _coltype: Binary) -> str:
+        return f"hex(cast({value} as binary))"
+
     def _convert_db_precision_to_digits(self, p: int) -> int:
         # Subtracting 2 due to wierd precision issues
         return max(super()._convert_db_precision_to_digits(p) - 2, 0)
@@ -85,10 +90,13 @@ class Dialect(BaseDialect):
         return tuple(i for i in path if i is not None)
 
     def md5_as_int(self, s: str) -> str:
-        return f"cast(conv(substr(md5({s}), {1+MD5_HEXDIGITS-CHECKSUM_HEXDIGITS}), 16, 10) as decimal(38, 0)) - {CHECKSUM_OFFSET}"
+        # SQL Server hashes NVARCHAR as UTF-16LE. Encode the Databricks value
+        # the same way so checksums match for both ASCII and Unicode text.
+        digest = f"sha2(encode(cast({s} as string), 'UTF-16LE'), 256)"
+        return f"cast(conv(substr({digest}, {1+HASH_HEXDIGITS-CHECKSUM_HEXDIGITS}), 16, 10) as decimal(38, 0)) - {CHECKSUM_OFFSET}"
 
     def md5_as_hex(self, s: str) -> str:
-        return f"md5({s})"
+        return f"sha2(encode(cast({s} as string), 'UTF-16LE'), 256)"
 
     def normalize_timestamp(self, value: str, coltype: TemporalType) -> str:
         """Databricks timestamp contains no more than 6 digits in precision"""
@@ -137,23 +145,65 @@ class Databricks(ThreadedDatabase):
         databricks = import_databricks()
 
         try:
-            return databricks.sql.connect(
-                server_hostname=self._args["server_hostname"],
-                http_path=self._args["http_path"],
-                access_token=self._args["access_token"],
-                catalog=self.catalog,
-            )
+            args = {
+                "server_hostname": self._args["server_hostname"],
+                "http_path": self._args["http_path"],
+                "catalog": self.catalog,
+                "schema": self.default_schema,
+                "session_configuration": {"spark.sql.session.timeZone": "UTC"},
+            }
+            if self._args.get("access_token"):
+                args["access_token"] = self._args["access_token"]
+            # Preserve connector-supported authentication and performance
+            # options from a URI/config dictionary without passing arbitrary
+            # URI parameters through to the driver.
+            for key in (
+                "auth_type",
+                "credentials_provider",
+                "use_cloud_fetch",
+                "enable_telemetry",
+                "user_agent_entry",
+                "_socket_timeout",
+            ):
+                if key in self._args:
+                    args[key] = self._args[key]
+            if "session_configuration" in self._args:
+                args["session_configuration"].update(self._args["session_configuration"])
+            return databricks.sql.connect(**args)
         except databricks.sql.exc.Error as e:
             raise ConnectionError(*e.args) from e
 
     def query_table_schema(self, path: DbPath) -> Dict[str, RawColumnInfo]:
-        # Databricks has INFORMATION_SCHEMA only for Databricks Runtime, not for Databricks SQL.
-        # https://docs.databricks.com/spark/latest/spark-sql/language-manual/information-schema/columns.html
-        # So, to obtain information about schema, we should use another approach.
+        catalog, schema, table = self._normalize_table_path(path)
+        # Unity Catalog exposes richer metadata (including full decimal types)
+        # through information_schema. Keep cursor.columns as a fallback for
+        # legacy workspaces and hive_metastore.
+        if catalog != "hive_metastore":
+            literal = lambda value: "'" + str(value).replace("'", "''") + "'"
+            query = (
+                "SELECT column_name, full_data_type, data_type, datetime_precision, "
+                "numeric_precision, numeric_scale "
+                f"FROM {self.dialect.quote(catalog)}.information_schema.columns "
+                f"WHERE table_schema = {literal(schema)} AND table_name = {literal(table)} "
+                "ORDER BY ordinal_position"
+            )
+            try:
+                rows = self.query(query)
+                if rows:
+                    return {
+                        r[0]: RawColumnInfo(
+                            column_name=r[0],
+                            data_type=r[1] or r[2],
+                            datetime_precision=r[3],
+                            numeric_precision=r[4],
+                            numeric_scale=r[5],
+                        )
+                        for r in rows
+                    }
+            except Exception:
+                logging.getLogger(__name__).debug("information_schema lookup failed; using cursor metadata", exc_info=True)
 
         conn = self.create_connection()
-
-        catalog, schema, table = self._normalize_table_path(path)
         with conn.cursor() as cursor:
             cursor.columns(catalog_name=catalog, schema_name=schema, table_name=table)
             try:
@@ -165,7 +215,10 @@ class Databricks(ThreadedDatabase):
 
             d = {
                 r.COLUMN_NAME: RawColumnInfo(
-                    column_name=r.COLUMN_NAME, data_type=r.TYPE_NAME, numeric_precision=r.DECIMAL_DIGITS
+                    column_name=r.COLUMN_NAME,
+                    data_type=getattr(r, "TYPE_NAME", "").upper(),
+                    numeric_precision=getattr(r, "COLUMN_SIZE", None),
+                    numeric_scale=getattr(r, "DECIMAL_DIGITS", None),
                 )
                 for r in rows
             }
@@ -188,13 +241,13 @@ class Databricks(ThreadedDatabase):
     def _process_table_schema(
         self, path: DbPath, raw_schema: Dict[str, RawColumnInfo], filter_columns: Sequence[str], where: str = None
     ):
-        accept = {i.lower() for i in filter_columns}
-        col_infos = [row for name, row in raw_schema.items() if name.lower() in accept]
+        accept = None if filter_columns is None else {i.lower() for i in filter_columns}
+        col_infos = [row for name, row in raw_schema.items() if accept is None or name.lower() in accept]
 
         resulted_rows = []
         for info in col_infos:
             raw_data_type = info.data_type
-            row_type = info.data_type.split("(")[0]
+            row_type = info.data_type.split("(")[0].strip().upper()
             info = attrs.evolve(info, data_type=row_type)
             type_cls = self.dialect.TYPE_CLASSES.get(row_type, UnknownColType)
 
@@ -202,12 +255,16 @@ class Databricks(ThreadedDatabase):
                 info = attrs.evolve(info, numeric_scale=0)
 
             elif issubclass(type_cls, Float):
-                numeric_precision = math.ceil(info.numeric_precision / math.log(2, 10))
+                numeric_precision = math.ceil((info.numeric_precision or 53) / math.log(2, 10))
                 info = attrs.evolve(info, numeric_precision=numeric_precision)
 
             elif issubclass(type_cls, Decimal):
-                items = raw_data_type[8:].rstrip(")").split(",")
-                numeric_precision, numeric_scale = int(items[0]), int(items[1])
+                items = raw_data_type[raw_data_type.find("(") + 1 :].rstrip(")").split(",")
+                if len(items) == 2 and all(item.strip().isdigit() for item in items):
+                    numeric_precision, numeric_scale = map(lambda item: int(item.strip()), items)
+                else:
+                    numeric_precision = info.numeric_precision or 38
+                    numeric_scale = info.numeric_scale or 0
                 info = attrs.evolve(
                     info,
                     numeric_precision=numeric_precision,
@@ -217,7 +274,7 @@ class Databricks(ThreadedDatabase):
             elif issubclass(type_cls, Timestamp):
                 info = attrs.evolve(
                     info,
-                    datetime_precision=info.numeric_precision,
+                    datetime_precision=info.datetime_precision or info.numeric_precision or 6,
                     numeric_precision=None,
                 )
 

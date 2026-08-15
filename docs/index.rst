@@ -6,6 +6,9 @@
    python-api
    python_examples
 
+The migration runbook is maintained in the repository:
+`SQL Server → Databricks migration verification <https://github.com/datafold/data-diff/blob/main/docs/migration_sqlserver_databricks.md>`_.
+
 data-diff
 ---------
 

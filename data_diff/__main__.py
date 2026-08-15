@@ -135,6 +135,21 @@ click.Context.formatter_class = MyHelpFormatter
     "Accepts a name or a pattern like in SQL. Example: -c col% -c another_col",
     metavar="NAME",
 )
+@click.option(
+    "--all-columns",
+    is_flag=True,
+    help="Compare every column shared by both tables (excluding the key and update columns).",
+)
+@click.option(
+    "--strict-schema",
+    is_flag=True,
+    help="Require both tables to have exactly the same column names when --all-columns is used.",
+)
+@click.option(
+    "--fail-on-diff",
+    is_flag=True,
+    help="Exit with status 1 when one or more differing rows are found.",
+)
 @click.option("-l", "--limit", default=None, help="Maximum number of differences to find", metavar="NUM")
 @click.option(
     "--bisection-factor",
@@ -253,14 +268,12 @@ click.Context.formatter_class = MyHelpFormatter
 )
 @click.option(
     "--select",
-    "-s",
     default=None,
     metavar="SELECTION or MODEL_NAME",
     help="--select dbt resources to compare using dbt selection syntax in dbt versions >= 1.5.\nIn versions < 1.5, it will naively search for a model with MODEL_NAME as the name.",
 )
 @click.option(
     "--state",
-    "-s",
     default=None,
     metavar="PATH",
     help="Specify manifest to utilize for 'prod' comparison paths instead of using configuration.",
@@ -415,15 +428,18 @@ def _get_table_differ(
     )
 
 
-def _print_result(stats, json_output, diff_iter) -> None:
+def _print_result(stats, json_output, diff_iter) -> int:
     if stats:
         if json_output:
             rich.print(json.dumps(diff_iter.get_stats_dict()))
         else:
             rich.print(diff_iter.get_stats_string())
+        return diff_iter.info_tree.info.diff_count or 0
 
     else:
+        count = 0
         for op, values in diff_iter:
+            count += 1
             color = COLOR_SCHEME.get(op, "grey62")
 
             if json_output:
@@ -434,6 +450,7 @@ def _print_result(stats, json_output, diff_iter) -> None:
                 rich.print(f"[{color}]{text}[/{color}]")
 
             sys.stdout.flush()
+        return count
 
 
 def _get_expanded_columns(
@@ -491,6 +508,9 @@ def _data_diff(
     key_columns,
     update_column,
     columns,
+    all_columns,
+    strict_schema,
+    fail_on_diff,
     limit,
     algorithm,
     bisection_factor,
@@ -577,8 +597,20 @@ def _data_diff(
         mutual = schema1.keys() & schema2.keys()  # Case-aware, according to case_sensitive
         logging.debug(f"Available mutual columns: {mutual}")
 
-        expanded_columns = _get_expanded_columns(
-            columns, case_sensitive, mutual, db1, schema1, table1, db2, schema2, table2
+        if strict_schema and all_columns:
+            schema_keys1 = {k if case_sensitive else k.lower() for k in schema1}
+            schema_keys2 = {k if case_sensitive else k.lower() for k in schema2}
+            only_a = sorted(schema_keys1 - schema_keys2)
+            only_b = sorted(schema_keys2 - schema_keys1)
+        else:
+            only_a = only_b = []
+        if only_a or only_b:
+            raise ValueError(f"Schema mismatch: only in table A={only_a}; only in table B={only_b}")
+
+        expanded_columns = (
+            set(mutual)
+            if all_columns
+            else _get_expanded_columns(columns, case_sensitive, mutual, db1, schema1, table1, db2, schema2, table2)
         )
         columns = tuple(expanded_columns - {*key_columns, update_column})
 
@@ -608,7 +640,9 @@ def _data_diff(
             assert not stats
             diff_iter = islice(diff_iter, int(limit))
 
-        _print_result(stats, json_output, diff_iter)
+        diff_count = _print_result(stats, json_output, diff_iter)
+        if fail_on_diff and diff_count:
+            raise click.exceptions.Exit(1)
 
     end = time.monotonic()
     logging.info(f"Duration: {end-start:.2f} seconds.")
