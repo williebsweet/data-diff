@@ -101,7 +101,7 @@ services:
 
     vertica:
       container_name: dd-vertica
-      image: molo17/vertica-ce:24.1.0-0
+      image: ratiopbc/vertica-ce:v25.1.0-0
       restart: always
       volumes:
           - vertica-data:/data:delegated
