@@ -269,6 +269,13 @@ class Text(StringType):
         return False
 
 
+@attrs.define(frozen=True)
+class Binary(ColType):
+    """Binary values compared through a deterministic hexadecimal encoding."""
+
+    pass
+
+
 # In majority of DBMSes, it is called JSON/JSONB. Only in Snowflake, it is OBJECT.
 @attrs.define(frozen=True)
 class JSON(ColType):

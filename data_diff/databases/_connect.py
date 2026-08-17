@@ -294,6 +294,11 @@ class Connect_SetUTC(Connect):
 
     def _connection_created(self, db):
         db = super()._connection_created(db)
+        # ThreadedDatabase initializes every worker connection itself. Running
+        # this query here would only initialize the first worker and could
+        # leave the remaining sessions in a different timezone.
+        if isinstance(db, ThreadedDatabase):
+            return db
         try:
             db.query(db.dialect.set_timezone_to_utc())
         except NotImplementedError:

@@ -50,17 +50,17 @@ To get started, first clone the repository. For example `git clone https://githu
 
 Once inside, you can install the dependencies.
 
-- Option 1: Run `poetry install` to install them in a virtual env. You can then run data-diff using `poetry run data-diff ...` .
+- Option 1: Run `uv sync` to install the locked dependencies in a virtual env. You can then run data-diff using `uv run data-diff ...` .
 
-- Option 2: Run `pip install -e .` to install them, and data-diff, in the global context.
+- Option 2: Run `uv pip install -e .` to install them in an existing environment.
 
 - Run `pre-commit install` to automatically format your code before committing.
 
 At the bare minimum, you need MySQL to run the tests.
 
-You can create a local MySQL instance using `docker-compose up mysql`. The URI for it will be `mysql://mysql:Password1@localhost/mysql`. If you're using a different server, make sure to update `TEST_MYSQL_CONN_STRING` in `tests/common.py`. For your convenience, we recommend creating `tests/local_settings.py`, and to override the value there.
+You can create a local MySQL instance using `docker compose up mysql`. The URI for it will be `mysql://mysql:Password1@localhost/mysql`. If you're using a different server, make sure to update `TEST_MYSQL_CONN_STRING` in `tests/common.py`. For your convenience, we recommend creating `tests/local_settings.py`, and to override the value there.
 
-You can also run a few servers at once. For example `docker-compose up mysql postgres presto`.
+You can also run a few servers at once. For example `docker compose up mysql postgres presto`.
 
 Make sure to update the appropriate `TEST_*_CONN_STRING`, so that it will be included in the tests.
 
@@ -84,7 +84,7 @@ Guide to implementing a new database driver: https://data-diff.readthedocs.io/en
 
 ## Development Setup
 
-The development setup centers around using `docker-compose` to boot up various
+The development setup centers around using `docker compose` to boot up various
 databases, and then inserting data into them.
 
 For Mac for performance of Docker, we suggest enabling in the UI:
@@ -95,26 +95,25 @@ For Mac for performance of Docker, we suggest enabling in the UI:
 **1. Install Data Diff**
 
 When developing/debugging, it's recommended to install dependencies and run it
-directly with `poetry` rather than go through the package.
+directly with `uv` rather than go through the package.
 
 ```
 $ brew install mysql postgresql # MacOS dependencies for C bindings
 $ apt-get install libpq-dev libmysqlclient-dev # Debian dependencies
-$ pip install poetry # Python dependency isolation tool
-$ poetry install # Install dependencies
+$ uv sync # Install the locked dependencies
 ```
 **2. Start Databases**
 
-[Install **docker-compose**][docker-compose] if you haven't already.
+[Install Docker Compose][docker-compose] if you haven't already.
 
 ```shell-session
-$ docker-compose up -d mysql postgres # run mysql and postgres dbs in background
+$ docker compose up -d mysql postgres # run mysql and postgres dbs in background
 ```
 
-If you want to change the configuration of docker-compose and run the DB containers, copy docker-compose.yml into docker-compose-local.yml, make changes and run
+If you want to change the configuration of Docker Compose and run the DB containers, copy docker-compose.yml into docker-compose-local.yml, make changes and run
 ```shell-session
 $ cp docker-compose.yml docker-compose-local.yml
-$ docker-compose -f docker-compose-local.yml up -d mysql postgres # run mysql and postgres dbs in background
+$ docker compose -f docker-compose-local.yml up -d mysql postgres # run mysql and postgres dbs in background
  ```
 you will also have to set up `tests/local_settings.py` where `TEST_*_CONN_STRING` can be edited
 
@@ -129,8 +128,8 @@ combinations, so we recommend using `unittest-parallel` that's installed as a
 development dependency.
 
 ```shell-session
-$ poetry run unittest-parallel -j 16 #  run all tests
-$ poetry run python -m unittest -k <test> #  run individual test
+$ uv run unittest-parallel -j 16 #  run all tests
+$ uv run python -m unittest -k <test> #  run individual test
 ```
 
 **4. Seed the Database(s) (optional)**
@@ -147,25 +146,25 @@ Now you can insert it into the testing database(s):
 
 ```shell-session
 # It's optional to seed more than one to run data-diff(1) against.
-$ poetry run preql -f dev/prepare_db.pql mysql://mysql:Password1@127.0.0.1:3306/mysql
-$ poetry run preql -f dev/prepare_db.pql postgresql://postgres:Password1@127.0.0.1:5432/postgres
+$ uv run preql -f dev/prepare_db.pql mysql://mysql:Password1@127.0.0.1:3306/mysql
+$ uv run preql -f dev/prepare_db.pql postgresql://postgres:Password1@127.0.0.1:5432/postgres
 # Cloud databases
-$ poetry run preql -f dev/prepare_db.pql snowflake://<uri>
-$ poetry run preql -f dev/prepare_db.pql mssql://<uri>
-$ poetry run preql -f dev/prepare_db.pql bigquery:///<project>
+$ uv run preql -f dev/prepare_db.pql snowflake://<uri>
+$ uv run preql -f dev/prepare_db.pql mssql://<uri>
+$ uv run preql -f dev/prepare_db.pql bigquery:///<project>
 ```
 
 **5. Run **data-diff** against seeded database (optional)**
 
 ```bash
-poetry run python3 -m data_diff postgresql://postgres:Password1@localhost/postgres rating postgresql://postgres:Password1@localhost/postgres rating_del1 --verbose
+uv run python3 -m data_diff postgresql://postgres:Password1@localhost/postgres rating postgresql://postgres:Password1@localhost/postgres rating_del1 --verbose
 ```
 
 **6. Run benchmarks (optional)**
 
 ```shell-session
 $ dev/benchmark.sh #  runs benchmarks and puts results in benchmark_<sha>.csv
-$ poetry run python3 dev/graph.py #  create graphs from benchmark_*.csv files
+$ uv run python3 dev/graph.py #  create graphs from benchmark_*.csv files
 ```
 
 You can adjust how many rows we benchmark with by passing `N_SAMPLES` to `dev/benchmark.sh`:

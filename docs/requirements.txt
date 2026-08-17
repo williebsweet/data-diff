@@ -1,9 +1,6 @@
 # https://docs.readthedocs.io/en/stable/guides/specifying-dependencies.html#specifying-a-requirements-file
-sphinx-gallery
-sphinx_markdown_tables
-sphinx-copybutton
-sphinx-rtd-theme
-recommonmark
-enum-tools[sphinx]
-
-data_diff
+sphinx>=7
+myst-parser>=3
+sphinx-copybutton>=0.5
+sphinx-rtd-theme>=2
+enum-tools[sphinx]>=0.12

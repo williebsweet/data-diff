@@ -1,7 +1,7 @@
 How to implement a new database driver for data-diff
 ====================================================
 
-First, read through the `CONTRIBUTING.md <https://github.com/datafold/data-diff/blob/master/CONTRIBUTING.md>`_ document.
+First, read through the `CONTRIBUTING.md <https://github.com/datafold/data-diff/blob/main/CONTRIBUTING.md>`_ document.
 
 Make sure data-diff is set up for development, and that all the tests pass (try to at least set it up for mysql and postgresql)
 
@@ -13,12 +13,12 @@ Look at the other database drivers for example and inspiration.
 
 Most new drivers will require a 3rd party library in order to connect to the database.
 
-These dependencies should be specified in the ``pyproject.toml`` file, in ``[tool.poetry.extras]``. Example:
+These dependencies should be specified in the ``pyproject.toml`` file, in ``[project.optional-dependencies]``. Example:
 
 ::
 
-    [tool.poetry.extras]
-    postgresql = ["psycopg2"]
+    [project.optional-dependencies]
+    postgresql = ["psycopg2>=2.9"]
 
 Then, users can install the dependencies needed for your database driver, with ``pip install 'data-diff[postgresql]``.
 

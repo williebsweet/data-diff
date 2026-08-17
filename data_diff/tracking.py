@@ -64,6 +64,8 @@ def bool_ask_for_email() -> bool:
 
 
 def bool_notify_about_extension() -> bool:
+    if not g_tracking_enabled:
+        return False
     profile = _load_profile()
     console = get_console()
     if "notified_about_extension" not in profile and console.is_interactive:
@@ -74,7 +76,10 @@ def bool_notify_about_extension() -> bool:
     return False
 
 
-g_tracking_enabled = True
+# Migration runs can contain sensitive table names and row counts. Tracking is
+# opt-in in this fork; set DATADIFF_ENABLE_TRACKING=1 only when anonymous
+# telemetry is explicitly approved for the environment.
+g_tracking_enabled = os.getenv("DATADIFF_ENABLE_TRACKING", "0") == "1"
 g_anonymous_id = None
 
 entrypoint_name = "Python API"
